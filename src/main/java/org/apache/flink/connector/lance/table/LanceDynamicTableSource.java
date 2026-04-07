@@ -18,19 +18,13 @@
 
 package org.apache.flink.connector.lance.table;
 
-import org.apache.flink.api.common.typeinfo.TypeInformation;
-import org.apache.flink.connector.lance.LanceInputFormat;
-import org.apache.flink.connector.lance.LanceSource;
 import org.apache.flink.connector.lance.aggregate.AggregateInfo;
 import org.apache.flink.connector.lance.config.LanceOptions;
-import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
-import org.apache.flink.table.api.TableSchema;
+import org.apache.flink.connector.lance.source.LanceSourceV2;
 import org.apache.flink.table.connector.ChangelogMode;
-import org.apache.flink.table.connector.source.DataStreamScanProvider;
 import org.apache.flink.table.connector.source.DynamicTableSource;
-import org.apache.flink.table.connector.source.InputFormatProvider;
 import org.apache.flink.table.connector.source.ScanTableSource;
+import org.apache.flink.table.connector.source.SourceProvider;
 import org.apache.flink.table.connector.source.abilities.SupportsAggregatePushDown;
 import org.apache.flink.table.connector.source.abilities.SupportsFilterPushDown;
 import org.apache.flink.table.connector.source.abilities.SupportsLimitPushDown;
@@ -131,19 +125,8 @@ public class LanceDynamicTableSource implements ScanTableSource,
         LanceOptions finalOptions = optionsBuilder.build();
         final RowType finalRowType = projectedRowType;
 
-        // Use DataStreamScanProvider
-        return new DataStreamScanProvider() {
-            @Override
-            public DataStream<RowData> produceDataStream(StreamExecutionEnvironment execEnv) {
-                LanceSource source = new LanceSource(finalOptions, finalRowType);
-                return execEnv.addSource(source, "LanceSource");
-            }
-
-            @Override
-            public boolean isBounded() {
-                return true; // Lance dataset is bounded
-            }
-        };
+        LanceSourceV2 source = new LanceSourceV2(finalOptions.getPath(), finalRowType, finalOptions);
+        return SourceProvider.of(source);
     }
 
     @Override
