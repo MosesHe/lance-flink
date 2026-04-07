@@ -19,7 +19,10 @@
 package org.apache.flink.connector.lance.sink;
 
 import com.lancedb.lance.FragmentMetadata;
+import org.apache.arrow.vector.types.pojo.Schema;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -28,8 +31,14 @@ import java.util.Objects;
  * Committable produced by {@link LanceSinkWriter} and consumed by {@link LanceCommitter}.
  *
  * <p>Represents one or more Lance fragments that have been pre-written (Phase 1 of 2PC)
- * but not yet committed to the dataset manifest. The committer calls
- * {@code FragmentOperation.Append.commit()} to make them durable and visible (Phase 2).
+ * but not yet committed to the dataset manifest. The committer calls either:
+ * <ul>
+ *   <li>{@code FragmentOperation.Overwrite.commit()} if the dataset does not yet exist, or
+ *   <li>{@code FragmentOperation.Append.commit()} if the dataset already exists.
+ * </ul>
+ *
+ * <p>{@link #schemaJson} carries the Arrow schema so the committer can create a new
+ * dataset manifest via {@code Overwrite} on first commit.
  *
  * <p>Instances are serialized by {@link LanceCommittableSerializer} for checkpoint storage.
  */
@@ -37,11 +46,14 @@ public class LanceCommittable {
 
     private final String datasetPath;
     private final List<FragmentMetadata> fragments;
+    /** Arrow schema serialized as JSON (for creating new datasets via Overwrite). */
+    private final String schemaJson;
 
-    public LanceCommittable(String datasetPath, List<FragmentMetadata> fragments) {
+    public LanceCommittable(String datasetPath, List<FragmentMetadata> fragments, String schemaJson) {
         this.datasetPath = Objects.requireNonNull(datasetPath, "datasetPath");
         Objects.requireNonNull(fragments, "fragments");
         this.fragments = Collections.unmodifiableList(fragments);
+        this.schemaJson = Objects.requireNonNull(schemaJson, "schemaJson");
     }
 
     public String getDatasetPath() {
@@ -50,6 +62,19 @@ public class LanceCommittable {
 
     public List<FragmentMetadata> getFragments() {
         return fragments;
+    }
+
+    public String getSchemaJson() {
+        return schemaJson;
+    }
+
+    /** Deserializes and returns the Arrow schema. */
+    public Schema getArrowSchema() {
+        try {
+            return Schema.fromJSON(schemaJson);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to deserialize Arrow schema from JSON", e);
+        }
     }
 
     @Override

@@ -59,6 +59,7 @@ public class LanceCommittableSerializer implements SimpleVersionedSerializer<Lan
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
              ObjectOutputStream oos = new ObjectOutputStream(baos)) {
             oos.writeUTF(committable.getDatasetPath());
+            oos.writeUTF(committable.getSchemaJson());
             List<FragmentMetadata> fragments = committable.getFragments();
             oos.writeInt(fragments.size());
             for (FragmentMetadata fragment : fragments) {
@@ -79,12 +80,13 @@ public class LanceCommittableSerializer implements SimpleVersionedSerializer<Lan
         try (ByteArrayInputStream bais = new ByteArrayInputStream(serialized);
              ObjectInputStream ois = new ObjectInputStream(bais)) {
             String datasetPath = ois.readUTF();
+            String schemaJson = ois.readUTF();
             int count = ois.readInt();
             List<FragmentMetadata> fragments = new ArrayList<>(count);
             for (int i = 0; i < count; i++) {
                 fragments.add((FragmentMetadata) ois.readObject());
             }
-            return new LanceCommittable(datasetPath, fragments);
+            return new LanceCommittable(datasetPath, fragments, schemaJson);
         } catch (ClassNotFoundException e) {
             throw new IOException("Failed to deserialize FragmentMetadata", e);
         }

@@ -17,6 +17,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class LanceCommittableSerializerTest {
 
     private static final String DATASET_PATH = "/tmp/test.lance";
+    private static final String SCHEMA_JSON = "{\"fields\":[]}";
 
     private static FragmentMetadata sampleMetadata(int id) {
         return new FragmentMetadata(id, Collections.emptyList(), 100L, null, null);
@@ -27,7 +28,7 @@ public class LanceCommittableSerializerTest {
         for (int id : fragmentIds) {
             fragments.add(sampleMetadata(id));
         }
-        return new LanceCommittable(DATASET_PATH, fragments);
+        return new LanceCommittable(DATASET_PATH, fragments, SCHEMA_JSON);
     }
 
     @Test
@@ -62,7 +63,7 @@ public class LanceCommittableSerializerTest {
     @Test
     void testRoundTripEmptyFragments() throws IOException {
         LanceCommittableSerializer serializer = new LanceCommittableSerializer();
-        LanceCommittable original = new LanceCommittable(DATASET_PATH, Collections.emptyList());
+        LanceCommittable original = new LanceCommittable(DATASET_PATH, Collections.emptyList(), SCHEMA_JSON);
         byte[] bytes = serializer.serialize(original);
         LanceCommittable restored = serializer.deserialize(1, bytes);
         assertThat(restored.getDatasetPath()).isEqualTo(DATASET_PATH);

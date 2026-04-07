@@ -112,8 +112,9 @@ public class LanceSinkWriter
         }
 
         buffer.clear();
+        String schemaJson = arrowSchema.toJson();
         LOG.info("Pre-wrote {} fragments to {}", fragments.size(), datasetPath);
-        return Collections.singletonList(new LanceCommittable(datasetPath, fragments));
+        return Collections.singletonList(new LanceCommittable(datasetPath, fragments, schemaJson));
     }
 
     @Override
