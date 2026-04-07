@@ -18,15 +18,11 @@
 
 package org.apache.flink.connector.lance.table;
 
-import org.apache.flink.connector.lance.LanceSink;
 import org.apache.flink.connector.lance.config.LanceOptions;
-import org.apache.flink.streaming.api.datastream.DataStream;
-import org.apache.flink.streaming.api.datastream.DataStreamSink;
-import org.apache.flink.streaming.api.functions.sink.SinkFunction;
+import org.apache.flink.connector.lance.sink.LanceSinkV2;
 import org.apache.flink.table.connector.ChangelogMode;
-import org.apache.flink.table.connector.sink.DataStreamSinkProvider;
 import org.apache.flink.table.connector.sink.DynamicTableSink;
-import org.apache.flink.table.connector.sink.SinkFunctionProvider;
+import org.apache.flink.table.connector.sink.SinkV2Provider;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.DataType;
 import org.apache.flink.table.types.logical.RowType;
@@ -58,11 +54,8 @@ public class LanceDynamicTableSink implements DynamicTableSink {
     @Override
     public SinkRuntimeProvider getSinkRuntimeProvider(Context context) {
         RowType rowType = (RowType) physicalDataType.getLogicalType();
-
-        // Create LanceSink
-        LanceSink lanceSink = new LanceSink(options, rowType);
-
-        return SinkFunctionProvider.of(lanceSink);
+        LanceSinkV2 sink = new LanceSinkV2(options.getPath(), rowType, options);
+        return SinkV2Provider.of(sink);
     }
 
     @Override

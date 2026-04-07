@@ -51,22 +51,15 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Lance Sink implementation.
- * 
+ * Lance Sink implementation (V1, deprecated).
+ *
+ * @deprecated Use {@link org.apache.flink.connector.lance.sink.LanceSinkV2} instead,
+ *     which implements the Sink V2 (FLIP-143) API with two-phase commit for
+ *     exactly-once semantics.
+ *
  * <p>Writes Flink RowData to Lance dataset, supports batch writing and Checkpoint.
- * 
- * <p>Usage example:
- * <pre>{@code
- * LanceOptions options = LanceOptions.builder()
- *     .path("/path/to/lance/dataset")
- *     .writeBatchSize(1024)
- *     .writeMode(WriteMode.APPEND)
- *     .build();
- * 
- * LanceSink sink = new LanceSink(options, rowType);
- * dataStream.addSink(sink);
- * }</pre>
  */
+@Deprecated
 public class LanceSink extends RichSinkFunction<RowData> implements CheckpointedFunction {
 
     private static final long serialVersionUID = 1L;

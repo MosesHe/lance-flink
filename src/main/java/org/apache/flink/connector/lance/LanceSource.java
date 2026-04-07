@@ -46,23 +46,16 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Lance data source implementation.
- * 
+ * Lance data source implementation (V1, deprecated).
+ *
+ * @deprecated Use {@link org.apache.flink.connector.lance.source.LanceSourceV2} instead,
+ *     which implements the Source V2 (FLIP-27) API with bounded semantics and proper
+ *     checkpointing support.
+ *
  * <p>Reads data from Lance dataset and converts to Flink RowData.
  * <p>Supports column pruning, predicate push-down and Limit push-down optimization.
- * 
- * <p>Usage example:
- * <pre>{@code
- * LanceOptions options = LanceOptions.builder()
- *     .path("/path/to/lance/dataset")
- *     .readBatchSize(1024)
- *     .readLimit(100L)  // Limit push-down
- *     .build();
- * 
- * LanceSource source = new LanceSource(options, rowType);
- * DataStream<RowData> stream = env.addSource(source);
- * }</pre>
  */
+@Deprecated
 public class LanceSource extends RichParallelSourceFunction<RowData> {
 
     private static final long serialVersionUID = 1L;
