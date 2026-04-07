@@ -87,14 +87,6 @@ public class LanceSinkWriter
 
     @Override
     public Collection<LanceCommittable> prepareCommit() throws IOException {
-        return prepareCommit(false);
-    }
-
-    /**
-     * Flushes buffered rows and writes them as a new Lance fragment (pre-write phase).
-     * Returns a committable containing the fragment metadata, or empty if nothing buffered.
-     */
-    public Collection<LanceCommittable> prepareCommit(boolean flush) throws IOException {
         if (buffer.isEmpty()) {
             return Collections.emptyList();
         }

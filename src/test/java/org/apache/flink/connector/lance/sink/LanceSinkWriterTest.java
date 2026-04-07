@@ -66,7 +66,7 @@ public class LanceSinkWriterTest {
             writer.write(row(1L, "Alice"), null);
             writer.write(row(2L, "Bob"), null);
 
-            Collection<LanceCommittable> committables = writer.prepareCommit(false);
+            Collection<LanceCommittable> committables = writer.prepareCommit();
 
             // Should produce exactly one committable with fragments
             assertThat(committables).hasSize(1);
@@ -80,7 +80,7 @@ public class LanceSinkWriterTest {
     void testPrepareCommitWithNoRowsReturnsEmpty() throws Exception {
         LanceOptions options = LanceOptions.builder().build();
         try (LanceSinkWriter writer = new LanceSinkWriter(datasetPath(), sampleRowType(), options)) {
-            Collection<LanceCommittable> committables = writer.prepareCommit(false);
+            Collection<LanceCommittable> committables = writer.prepareCommit();
             assertThat(committables).isEmpty();
         }
     }
@@ -90,10 +90,10 @@ public class LanceSinkWriterTest {
         LanceOptions options = LanceOptions.builder().build();
         try (LanceSinkWriter writer = new LanceSinkWriter(datasetPath(), sampleRowType(), options)) {
             writer.write(row(1L, "Alice"), null);
-            writer.prepareCommit(false);
+            writer.prepareCommit();
 
             // Second prepareCommit with no new writes should return empty
-            Collection<LanceCommittable> second = writer.prepareCommit(false);
+            Collection<LanceCommittable> second = writer.prepareCommit();
             assertThat(second).isEmpty();
         }
     }
@@ -107,7 +107,7 @@ public class LanceSinkWriterTest {
         Collection<LanceCommittable> committables;
         try (LanceSinkWriter writer = new LanceSinkWriter(path, rowType, options)) {
             writer.write(row(10L, "Charlie"), null);
-            committables = writer.prepareCommit(false);
+            committables = writer.prepareCommit();
         }
 
         assertThat(committables).hasSize(1);

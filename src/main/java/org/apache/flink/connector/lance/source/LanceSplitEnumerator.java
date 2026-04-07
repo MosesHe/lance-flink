@@ -59,6 +59,13 @@ public class LanceSplitEnumerator implements SplitEnumerator<LanceSplitV2, Lance
     private final Map<String, LanceSplitV2> pendingSplits;
 
     /**
+     * Tracks the split ID last assigned to each subtask. When the subtask requests a new split
+     * it implicitly signals that the previous split has been fully consumed, allowing us to
+     * remove it from {@code pendingSplits} and bound the state size.
+     */
+    private final Map<Integer, String> lastAssignedSplitBySubtask = new HashMap<>();
+
+    /**
      * Creates an enumerator from a pre-computed split list (used in tests and internally).
      *
      * @param context        Flink enumerator context
@@ -105,9 +112,17 @@ public class LanceSplitEnumerator implements SplitEnumerator<LanceSplitV2, Lance
 
     @Override
     public void handleSplitRequest(int subtaskId, @Nullable String requesterHostname) {
+        // A new split request from subtask X means it finished its previous split.
+        // Remove the old entry from pendingSplits to keep the state bounded.
+        String prevSplitId = lastAssignedSplitBySubtask.remove(subtaskId);
+        if (prevSplitId != null) {
+            pendingSplits.remove(prevSplitId);
+        }
+
         if (!unassignedSplits.isEmpty()) {
             LanceSplitV2 split = unassignedSplits.pollFirst();
             pendingSplits.put(split.splitId(), split);
+            lastAssignedSplitBySubtask.put(subtaskId, split.splitId());
             context.assignSplit(split, subtaskId);
             LOG.debug("Assigned split {} to subtask {}", split.splitId(), subtaskId);
         } else {

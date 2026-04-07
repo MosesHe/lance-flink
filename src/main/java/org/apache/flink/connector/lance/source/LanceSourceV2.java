@@ -88,7 +88,7 @@ public class LanceSourceV2
                 .readColumns(options.getReadColumns())
                 .readFilter(options.getReadFilter())
                 .build();
-        return new LanceSourceReader(readerOptions, rowType);
+        return new LanceSourceReader(readerOptions, rowType, readerContext);
     }
 
     @Override
@@ -131,9 +131,21 @@ public class LanceSourceV2
 
     /**
      * Opens the Lance dataset and returns one {@link LanceSplitV2} per fragment.
-     * Returns an empty list if the dataset does not exist yet (e.g. in tests).
+     *
+     * <p>For local filesystem paths, returns an empty list if the dataset directory does not
+     * exist yet (valid for pipelines that start before data arrives). Any other error
+     * (permissions, corruption, etc.) is propagated to fail the job fast.
      */
     private List<LanceSplitV2> discoverSplits() {
+        // For local paths: return empty splits if the dataset doesn't exist yet
+        if (!datasetPath.contains("://")) {
+            java.io.File localDir = new java.io.File(datasetPath);
+            if (!localDir.exists()) {
+                LOG.info("Dataset '{}' does not exist yet, returning empty split list", datasetPath);
+                return Collections.emptyList();
+            }
+        }
+
         try (RootAllocator allocator = new RootAllocator(Long.MAX_VALUE);
              Dataset dataset = Dataset.open(datasetPath, allocator)) {
             List<Fragment> fragments = dataset.getFragments();
@@ -145,8 +157,8 @@ public class LanceSourceV2
             LOG.info("Discovered {} splits for dataset: {}", splits.size(), datasetPath);
             return splits;
         } catch (Exception e) {
-            LOG.warn("Could not open dataset '{}' to discover splits: {}", datasetPath, e.getMessage());
-            return Collections.emptyList();
+            throw new RuntimeException(
+                    "Failed to discover splits for dataset '" + datasetPath + "': " + e.getMessage(), e);
         }
     }
 }

@@ -84,7 +84,7 @@ public class LanceCommitterTest {
             for (RowData row : rows) {
                 writer.write(row, null);
             }
-            Collection<LanceCommittable> committables = writer.prepareCommit(false);
+            Collection<LanceCommittable> committables = writer.prepareCommit();
             return committables.iterator().next();
         }
     }

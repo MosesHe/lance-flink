@@ -29,7 +29,6 @@ import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 
 import com.lancedb.lance.Dataset;
-import com.lancedb.lance.Fragment;
 import com.lancedb.lance.ipc.LanceScanner;
 import com.lancedb.lance.ipc.ScanOptions;
 import org.apache.arrow.memory.BufferAllocator;
@@ -39,8 +38,9 @@ import org.apache.arrow.vector.ipc.ArrowReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
+import javax.annotation.Nullable;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
@@ -54,8 +54,8 @@ import java.util.concurrent.CompletableFuture;
  * Lance's Arrow IPC stream and converted to Flink {@link RowData} via
  * {@link RowDataConverter}.
  *
- * <p>The reader is single-threaded: Flink calls {@link #pollNext} repeatedly until
- * it returns {@link InputStatus#END_OF_INPUT}.
+ * <p>The reader requests splits from the enumerator via {@link SourceReaderContext#sendSplitRequest()}
+ * on {@link #start()} and after each split is exhausted, enabling demand-driven assignment.
  */
 public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
 
@@ -65,6 +65,13 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
     private final RowType rowType;
     private final BufferAllocator allocator;
     private final boolean ownsAllocator;
+
+    /**
+     * Flink reader context used to request new splits. Null in unit tests that inject
+     * splits directly via {@link #addSplits}.
+     */
+    @Nullable
+    private final SourceReaderContext context;
 
     /** Splits assigned but not yet started. */
     private final Deque<LanceSplitV2> pendingSplits = new ArrayDeque<>();
@@ -81,35 +88,48 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
     /** Active scanner for the current split, or null when idle. */
     private LanceScanner currentScanner;
 
+    /** The split currently being scanned, tracked for checkpoint recovery. */
+    @Nullable
+    private LanceSplitV2 currentSplit;
+
     private RowDataConverter converter;
 
     /** Future that completes when data becomes available (always complete for bounded sources). */
     private final CompletableFuture<Void> availability = CompletableFuture.completedFuture(null);
 
     /**
-     * Creates a reader with a provided allocator (used in tests to share allocator).
+     * Production constructor — used by {@link LanceSourceV2#createReader(SourceReaderContext)}.
+     * Sends split requests to the enumerator via {@code context}.
+     */
+    public LanceSourceReader(
+            LanceOptions options, RowType rowType, SourceReaderContext context) {
+        this.options = options;
+        this.rowType = rowType;
+        this.context = context;
+        this.allocator = new RootAllocator(Long.MAX_VALUE);
+        this.ownsAllocator = true;
+    }
+
+    /**
+     * Test constructor — uses a shared allocator and no split-request mechanism.
+     * Tests inject splits directly via {@link #addSplits}.
      */
     public LanceSourceReader(LanceOptions options, RowType rowType, BufferAllocator allocator) {
         this.options = options;
         this.rowType = rowType;
+        this.context = null;
         this.allocator = allocator;
         this.ownsAllocator = false;
-    }
-
-    /**
-     * Creates a reader that manages its own allocator (used in production via Flink runtime).
-     */
-    public LanceSourceReader(LanceOptions options, RowType rowType) {
-        this.options = options;
-        this.rowType = rowType;
-        this.allocator = new RootAllocator(Long.MAX_VALUE);
-        this.ownsAllocator = true;
     }
 
     @Override
     public void start() {
         this.converter = new RowDataConverter(rowType);
         LOG.info("LanceSourceReader started for dataset: {}", options.getPath());
+        // Request the first split from the enumerator
+        if (context != null) {
+            context.sendSplitRequest();
+        }
     }
 
     @Override
@@ -122,16 +142,18 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
                 for (RowData row : rows) {
                     output.collect(row);
                 }
-                return pendingSplits.isEmpty() && noMoreSplits
-                        ? InputStatus.NOTHING_AVAILABLE  // might have more batches
-                        : InputStatus.MORE_AVAILABLE;
+                // More batches might remain in the current split
+                return InputStatus.MORE_AVAILABLE;
             } else {
-                // Current split exhausted
+                // Current split exhausted — close it and request the next one
                 closeCurrentSplit();
+                if (context != null && !noMoreSplits) {
+                    context.sendSplitRequest();
+                }
             }
         }
 
-        // Try to open the next split
+        // Try to open the next already-assigned split
         if (!pendingSplits.isEmpty()) {
             openNextSplit();
             return InputStatus.MORE_AVAILABLE;
@@ -146,12 +168,12 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
     }
 
     private void openNextSplit() throws Exception {
-        LanceSplitV2 split = pendingSplits.pollFirst();
-        LOG.debug("Opening split: {}", split.splitId());
+        currentSplit = pendingSplits.pollFirst();
+        LOG.debug("Opening split: {}", currentSplit.splitId());
 
         // Open (or reuse) the dataset
         if (dataset == null) {
-            dataset = Dataset.open(split.getDatasetPath(), allocator);
+            dataset = Dataset.open(currentSplit.getDatasetPath(), allocator);
         }
 
         // Build scan options
@@ -173,7 +195,7 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
         }
 
         // Fragment-specific scan via fragmentIds on the dataset scanner
-        builder.fragmentIds(Arrays.asList(split.getFragmentId()));
+        builder.fragmentIds(Arrays.asList(currentSplit.getFragmentId()));
 
         ScanOptions scanOptions = builder.build();
         currentScanner = dataset.newScan(scanOptions);
@@ -197,6 +219,7 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
             }
             currentScanner = null;
         }
+        currentSplit = null;
     }
 
     @Override
@@ -213,8 +236,15 @@ public class LanceSourceReader implements SourceReader<RowData, LanceSplitV2> {
 
     @Override
     public List<LanceSplitV2> snapshotState(long checkpointId) {
-        // Return unprocessed splits so they can be reassigned on recovery
-        return new java.util.ArrayList<>(pendingSplits);
+        // Return all not-yet-finished work so it can be reassigned on recovery.
+        // This includes both still-pending splits and the currently active split.
+        // Recovery will restart the active split from the beginning (at-least-once
+        // within the split; exactly-once is guaranteed across splits via the enumerator).
+        List<LanceSplitV2> snapshot = new ArrayList<>(pendingSplits);
+        if (currentSplit != null) {
+            snapshot.add(currentSplit);
+        }
+        return snapshot;
     }
 
     @Override
