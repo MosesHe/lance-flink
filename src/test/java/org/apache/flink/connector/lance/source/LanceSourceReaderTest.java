@@ -18,6 +18,8 @@
 
 package org.apache.flink.connector.lance.source;
 
+import org.apache.flink.api.connector.source.ReaderOutput;
+import org.apache.flink.api.connector.source.SourceOutput;
 import org.apache.flink.connector.lance.config.LanceOptions;
 import org.apache.flink.connector.lance.converter.LanceTypeConverter;
 import org.apache.flink.table.data.RowData;
@@ -25,7 +27,6 @@ import org.apache.flink.table.types.logical.BigIntType;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.flink.table.types.logical.VarCharType;
 
-import com.lancedb.lance.Dataset;
 import com.lancedb.lance.Fragment;
 import com.lancedb.lance.FragmentMetadata;
 import com.lancedb.lance.FragmentOperation;
@@ -81,16 +82,68 @@ public class LanceSourceReaderTest {
     }
 
     // -----------------------------------------------------------------------
-    // Helper: write rows to a new Lance dataset
+    // Minimal ReaderOutput implementation for testing
     // -----------------------------------------------------------------------
 
-    private static RowType namedRowType(List<String> names, org.apache.flink.table.types.logical.LogicalType... types) {
+    private static class CollectingOutput implements ReaderOutput<RowData> {
+        final List<RowData> collected = new ArrayList<>();
+
+        @Override
+        public void collect(RowData record) {
+            collected.add(record);
+        }
+
+        @Override
+        public void collect(RowData record, long timestamp) {
+            collect(record);
+        }
+
+        @Override
+        public void emitWatermark(org.apache.flink.api.common.eventtime.Watermark watermark) {}
+
+        @Override
+        public void markIdle() {}
+
+        @Override
+        public void markActive() {}
+
+        @Override
+        public SourceOutput<RowData> createOutputForSplit(String splitId) {
+            return new SourceOutput<RowData>() {
+                @Override
+                public void collect(RowData record) { collected.add(record); }
+                @Override
+                public void collect(RowData record, long timestamp) { collected.add(record); }
+                @Override
+                public void emitWatermark(org.apache.flink.api.common.eventtime.Watermark watermark) {}
+                @Override
+                public void markIdle() {}
+                @Override
+                public void markActive() {}
+            };
+        }
+
+        @Override
+        public void releaseOutputForSplit(String splitId) {}
+    }
+
+    // -----------------------------------------------------------------------
+    // Helper: named RowType
+    // -----------------------------------------------------------------------
+
+    private static RowType namedRowType(
+            List<String> names,
+            org.apache.flink.table.types.logical.LogicalType... types) {
         List<RowType.RowField> fields = new ArrayList<>();
         for (int i = 0; i < names.size(); i++) {
             fields.add(new RowType.RowField(names.get(i), types[i]));
         }
         return new RowType(fields);
     }
+
+    // -----------------------------------------------------------------------
+    // Helper: write rows to a new Lance dataset
+    // -----------------------------------------------------------------------
 
     private String writeSampleDataset(int rowCount) throws IOException {
         String datasetPath = tempDir.resolve("test.lance").toString();
@@ -120,6 +173,18 @@ public class LanceSourceReaderTest {
 
     // -----------------------------------------------------------------------
 
+    /**
+     * Drain all rows from the reader into the output until END_OF_INPUT.
+     */
+    private void drainAll(LanceSourceReader reader, CollectingOutput output) throws Exception {
+        org.apache.flink.core.io.InputStatus status;
+        int maxIterations = 1000;
+        do {
+            status = reader.pollNext(output);
+            maxIterations--;
+        } while (status != org.apache.flink.core.io.InputStatus.END_OF_INPUT && maxIterations > 0);
+    }
+
     @Nested
     @DisplayName("reads from split")
     class ReadFromSplit {
@@ -135,35 +200,32 @@ public class LanceSourceReaderTest {
             LanceOptions options = LanceOptions.builder().path(datasetPath).build();
             LanceSplitV2 split = new LanceSplitV2(0, datasetPath, rowCount);
 
+            CollectingOutput output = new CollectingOutput();
             try (LanceSourceReader reader = new LanceSourceReader(options, rowType, allocator)) {
+                reader.start();
                 reader.addSplits(Collections.singletonList(split));
                 reader.notifyNoMoreSplits();
-
-                List<RowData> results = new ArrayList<>();
-                reader.pollNext(output -> results.add(output.copy()));
-
-                // At minimum 1 batch worth of rows
-                assertThat(results).hasSizeGreaterThan(0);
-                assertThat(results).hasSize(rowCount);
+                drainAll(reader, output);
             }
+
+            assertThat(output.collected).hasSize(rowCount);
         }
 
         @Test
-        @DisplayName("reads zero rows from empty input")
+        @DisplayName("reads zero rows when no splits assigned")
         void testReadsZeroRows() throws Exception {
-            // Directly test with no splits assigned
             String datasetPath = tempDir.resolve("empty.lance").toString();
             RowType rowType = namedRowType(Collections.singletonList("id"), new BigIntType());
             LanceOptions options = LanceOptions.builder().path(datasetPath).build();
 
+            CollectingOutput output = new CollectingOutput();
             try (LanceSourceReader reader = new LanceSourceReader(options, rowType, allocator)) {
+                reader.start();
                 reader.notifyNoMoreSplits();
-
-                List<RowData> results = new ArrayList<>();
-                reader.pollNext(output -> results.add(output));
-
-                assertThat(results).isEmpty();
+                drainAll(reader, output);
             }
+
+            assertThat(output.collected).isEmpty();
         }
     }
 
@@ -176,7 +238,6 @@ public class LanceSourceReaderTest {
         void testColumnProjection() throws Exception {
             String datasetPath = writeSampleDataset(3);
 
-            // Only select the 'id' column
             RowType projectedRowType = namedRowType(
                     Collections.singletonList("id"), new BigIntType());
             LanceOptions options = LanceOptions.builder()
@@ -185,17 +246,16 @@ public class LanceSourceReaderTest {
                     .build();
             LanceSplitV2 split = new LanceSplitV2(0, datasetPath, 3L);
 
+            CollectingOutput output = new CollectingOutput();
             try (LanceSourceReader reader = new LanceSourceReader(options, projectedRowType, allocator)) {
+                reader.start();
                 reader.addSplits(Collections.singletonList(split));
                 reader.notifyNoMoreSplits();
-
-                List<RowData> results = new ArrayList<>();
-                reader.pollNext(output -> results.add(output.copy()));
-
-                assertThat(results).hasSize(3);
-                // Each row should have only 1 field (id)
-                assertThat(results.get(0).getArity()).isEqualTo(1);
+                drainAll(reader, output);
             }
+
+            assertThat(output.collected).hasSize(3);
+            assertThat(output.collected.get(0).getArity()).isEqualTo(1);
         }
     }
 
@@ -211,6 +271,7 @@ public class LanceSourceReaderTest {
             LanceOptions options = LanceOptions.builder().path(datasetPath).build();
 
             LanceSourceReader reader = new LanceSourceReader(options, rowType, allocator);
+            reader.start();
             reader.close();  // must not throw
         }
     }
